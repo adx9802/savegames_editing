@@ -123,7 +123,7 @@ def inspect_save(data: dict[str, Any], slot: int | None = None) -> None:
         )
         for li, isl in enumerate(islands):
             objs = isl.get("objects", [])
-            p1_str = p2_str = bank_str = None
+            p1_str = p2_str = bank_str = dir_str = None
             for o in objs:
                 name = o.get("name", "")
                 if name in ("Player 1", "Player 2"):
@@ -140,8 +140,16 @@ def inspect_save(data: dict[str, Any], slot: int | None = None) -> None:
                         if cd.get("name") == "Banker":
                             b = json.loads(cd["data"])
                             bank_str = f"stashedCoins={b.get('stashedCoins', 0)}"
+                elif name == "Director":
+                    for cd in o.get("componentData2", []):
+                        if cd.get("name") == "Director":
+                            dir_d = json.loads(cd["data"])
+                            dir_str = (
+                                f"secPerHr={dir_d.get('secondsPerInGameHour')}, "
+                                f"clockMod={dir_d.get('clockSpeedModifier')}"
+                            )
             cur_tag = " <-- current" if li == cur_land else ""
-            if any((p1_str, p2_str, bank_str)) or li == cur_land:
+            if any((p1_str, p2_str, bank_str, dir_str)) or li == cur_land:
                 parts = []
                 if p1_str:
                     parts.append(f"P1({p1_str})")
@@ -149,6 +157,8 @@ def inspect_save(data: dict[str, Any], slot: int | None = None) -> None:
                     parts.append(f"P2({p2_str})")
                 if bank_str:
                     parts.append(f"Banker({bank_str})")
+                if dir_str:
+                    parts.append(f"Director({dir_str})")
                 print(f"  Island {li}{cur_tag}: " + (", ".join(parts) if parts else "no player/banker"))
 
 
@@ -161,6 +171,8 @@ def patch_slot(
     player: str,
     treasury: int | None,
     all_islands_treasury: int | None,
+    seconds_per_hour: float | None = None,
+    clock_speed: float | None = None,
 ) -> list[str]:
     campaigns = data.get("campaigns", [])
     idx = slot - 1
@@ -211,6 +223,26 @@ def patch_slot(
                             cd["data"] = json.dumps(b, separators=(",", ":"))
                             changes.append(f"Slot {slot} Island {li} Banker treasury: {old} -> {new_val}")
 
+    if seconds_per_hour is not None or clock_speed is not None:
+        for o in islands[target_land].get("objects", []):
+            if o.get("name") == "Director":
+                for cd in o.get("componentData2", []):
+                    if cd.get("name") == "Director":
+                        dir_d = json.loads(cd["data"])
+                        if seconds_per_hour is not None:
+                            old = dir_d.get("secondsPerInGameHour")
+                            dir_d["secondsPerInGameHour"] = float(seconds_per_hour)
+                            changes.append(
+                                f"Slot {slot} Island {target_land} Director secondsPerInGameHour: {old} -> {float(seconds_per_hour)}"
+                            )
+                        if clock_speed is not None:
+                            old = dir_d.get("clockSpeedModifier")
+                            dir_d["clockSpeedModifier"] = float(clock_speed)
+                            changes.append(
+                                f"Slot {slot} Island {target_land} Director clockSpeedModifier: {old} -> {float(clock_speed)}"
+                            )
+                        cd["data"] = json.dumps(dir_d, separators=(",", ":"))
+
     return changes
 
 
@@ -229,6 +261,16 @@ def main() -> int:
         type=int,
         help="Ensure Bankers on all other islands in the slot have at least N stashedCoins",
     )
+    parser.add_argument(
+        "--seconds-per-hour",
+        type=float,
+        help="Set Director secondsPerInGameHour on the target island (default in game is 10.0; 20.0 = 2x slower days)",
+    )
+    parser.add_argument(
+        "--clock-speed",
+        type=float,
+        help="Set Director clockSpeedModifier on the target island (default in game is 1.0; 0.5 = half speed)",
+    )
     parser.add_argument("--no-backup", action="store_true", help="Skip creating a backup before writing")
     parser.add_argument("--dry-run", action="store_true", help="Show planned changes without writing")
     args = parser.parse_args()
@@ -241,7 +283,10 @@ def main() -> int:
     data = load_save(save_path)
     slot = args.slot if args.slot is not None else int(data.get("_currentCampaign", 0)) + 1
 
-    want_patch = any(x is not None for x in (args.bag, args.gems, args.treasury, args.all_islands_treasury))
+    want_patch = any(
+        x is not None
+        for x in (args.bag, args.gems, args.treasury, args.all_islands_treasury, args.seconds_per_hour, args.clock_speed)
+    )
     if args.inspect or not want_patch:
         inspect_save(data, slot=args.slot)
         return 0
@@ -255,6 +300,8 @@ def main() -> int:
         player=args.player,
         treasury=args.treasury,
         all_islands_treasury=args.all_islands_treasury,
+        seconds_per_hour=args.seconds_per_hour,
+        clock_speed=args.clock_speed,
     )
     if not changes:
         print("No matching objects found to patch.")

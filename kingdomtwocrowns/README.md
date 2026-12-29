@@ -48,6 +48,14 @@ Each game object in `_islands[i].objects[]` has a `componentData2[]` array where
   { "stashedCoins": 999 }
   ```
 
+- **Day cycle (`name`: `"Director"`)** → component `name: "Director"`:
+  ```json
+  { "clockSpeedModifier": 1.0, "secondsPerInGameHour": 10.0 }
+  ```
+  Default is `10.0` seconds per in-game hour (4 min per 24h day). Increasing `secondsPerInGameHour` (e.g. `20.0` = 2× slower / 8-minute days) or lowering `clockSpeedModifier` (e.g. `0.5`) slows the day cycle.
+
+- **Not in `global-v35`:** Mount/horse stamina and speed are defined on Unity prefabs (`GameAssembly.dll`, IL2CPP), not in the save file; `steedStatuses[]` only tracks which mount index is ridden and unlocked.
+
 ---
 
 ## Usage
@@ -61,6 +69,9 @@ python3 patch_save.py --inspect --slot 6
 
 # Patch slot 6: set Player 1 bag to 50 coins, current island Banker to 999, other islands' Bankers to at least 500
 python3 patch_save.py --slot 6 --bag 50 --treasury 999 --all-islands-treasury 500
+
+# Slow down the day cycle to 2x longer days (20s per in-game hour instead of 10s)
+python3 patch_save.py --slot 6 --seconds-per-hour 20
 
 # Preview without writing
 python3 patch_save.py --slot 6 --bag 50 --treasury 999 --dry-run
