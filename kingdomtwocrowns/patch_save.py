@@ -173,6 +173,7 @@ def patch_slot(
     all_islands_treasury: int | None,
     seconds_per_hour: float | None = None,
     clock_speed: float | None = None,
+    rescue_stolen: bool = False,
 ) -> list[str]:
     campaigns = data.get("campaigns", [])
     idx = slot - 1
@@ -243,6 +244,70 @@ def patch_slot(
                             )
                         cd["data"] = json.dumps(dir_d, separators=(",", ":"))
 
+    if rescue_stolen:
+        objs = islands[target_land].get("objects", [])
+        # Place rescued dog/hermits near Player 1 (fallback x=3.0)
+        p1_x = 3.0
+        for o in objs:
+            if o.get("name") == "Player 1":
+                p1_x = float(o.get("localPosition", {}).get("x", 3.0))
+                break
+
+        rescued_ids: set[str] = set()
+        offset = 1.2
+        for o in objs:
+            name = o.get("name", "")
+            parent_id = o.get("parentObject", {}).get("linkedObjectID", "")
+            if name == "Dog(Clone)" and parent_id:
+                o["parentObject"]["linkedObjectID"] = ""
+                o["hierarchyPath"] = "Level/GameLayer/"
+                o["localPosition"] = {"x": p1_x - offset, "y": 0.8799998760223389, "z": 0.6000000238418579}
+                o["localScale"] = {"x": 1.0, "y": 1.0, "z": 1.0}
+                offset += 1.0
+                if o.get("uniqueID"):
+                    rescued_ids.add(o["uniqueID"])
+                dog_status = c.get("dogStatus")
+                if isinstance(dog_status, dict) and dog_status.get("position") == 2:
+                    dog_status["position"] = 1
+                changes.append(f"Slot {slot} Island {target_land} rescued {name} from {parent_id} -> x={p1_x - offset + 1.0:.2f}")
+            elif name.startswith("Hermit ") and "House" not in name:
+                hermit_comp = None
+                for cd in o.get("componentData2", []):
+                    if cd.get("name") == "Hermit":
+                        hermit_comp = cd
+                        break
+                if hermit_comp is not None:
+                    hd = json.loads(hermit_comp["data"])
+                    if parent_id or hd.get("state") == 3:
+                        o["parentObject"]["linkedObjectID"] = ""
+                        o["hierarchyPath"] = "Level/GameLayer/"
+                        o["localPosition"] = {"x": p1_x - offset, "y": 0.8799997568130493, "z": 0.605}
+                        o["localScale"] = {"x": 1.0, "y": 1.0, "z": 1.0}
+                        offset += 1.0
+                        hd["state"] = 0
+                        hermit_comp["data"] = json.dumps(hd, separators=(",", ":"))
+                        if o.get("uniqueID"):
+                            rescued_ids.add(o["uniqueID"])
+                        changes.append(f"Slot {slot} Island {target_land} rescued {name} from {parent_id or 'stolen state'} -> x={p1_x - offset + 1.0:.2f}")
+
+        # Reset any stolen hermitStatuses (position == 3 -> 2) on target_land
+        for hi, hs in enumerate(c.get("hermitStatuses", [])):
+            if isinstance(hs, dict) and hs.get("land") == target_land and hs.get("position") == 3:
+                hs["position"] = 2
+                changes.append(f"Slot {slot} hermitStatuses[{hi}]: position 3 (stolen) -> 2 (free)")
+
+        # Clear loot references on any Troll holding the rescued objects
+        if rescued_ids:
+            for o in objs:
+                for cd in o.get("componentData2", []):
+                    if cd.get("name") == "Troll":
+                        td = json.loads(cd["data"])
+                        loot_id = td.get("loot", {}).get("linkedObjectID", "")
+                        if loot_id in rescued_ids:
+                            td["loot"]["linkedObjectID"] = ""
+                            cd["data"] = json.dumps(td, separators=(",", ":"))
+                            changes.append(f"Slot {slot} Island {target_land} cleared loot ref on {o.get('name')} ({loot_id})")
+
     return changes
 
 
@@ -271,6 +336,11 @@ def main() -> int:
         type=float,
         help="Set Director clockSpeedModifier on the target island (default in game is 1.0; 0.5 = half speed)",
     )
+    parser.add_argument(
+        "--rescue-stolen",
+        action="store_true",
+        help="Rescue stolen Dog and Hermits on the target island back to Player 1",
+    )
     parser.add_argument("--no-backup", action="store_true", help="Skip creating a backup before writing")
     parser.add_argument("--dry-run", action="store_true", help="Show planned changes without writing")
     args = parser.parse_args()
@@ -286,7 +356,7 @@ def main() -> int:
     want_patch = any(
         x is not None
         for x in (args.bag, args.gems, args.treasury, args.all_islands_treasury, args.seconds_per_hour, args.clock_speed)
-    )
+    ) or args.rescue_stolen
     if args.inspect or not want_patch:
         inspect_save(data, slot=args.slot)
         return 0
@@ -302,6 +372,7 @@ def main() -> int:
         all_islands_treasury=args.all_islands_treasury,
         seconds_per_hour=args.seconds_per_hour,
         clock_speed=args.clock_speed,
+        rescue_stolen=args.rescue_stolen,
     )
     if not changes:
         print("No matching objects found to patch.")

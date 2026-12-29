@@ -73,6 +73,9 @@ python3 patch_save.py --slot 6 --bag 50 --treasury 999 --all-islands-treasury 50
 # Slow down the day cycle to 2x longer days (20s per in-game hour instead of 10s)
 python3 patch_save.py --slot 6 --seconds-per-hour 20
 
+# Rescue stolen Dog and Hermits on the current island back to Player 1
+python3 patch_save.py --slot 6 --rescue-stolen
+
 # Preview without writing
 python3 patch_save.py --slot 6 --bag 50 --treasury 999 --dry-run
 ```
